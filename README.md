@@ -2,10 +2,9 @@
 
 Ask a question. Watch language models independently research it, argue about it, and vote.
 
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Python](https://img.shields.io/badge/python-3.10+-blue.svg)
-![Flask](https://img.shields.io/badge/flask-3.0+-lightgrey.svg)
-[![Live](https://img.shields.io/badge/live-dr.eamer.dev%2Fconsensus-blue.svg)](https://dr.eamer.dev/consensus/)
+[![Read the guide](https://img.shields.io/badge/Read-Guide-2563eb?style=flat-square)](#quick-start) [![MIT code license](https://img.shields.io/badge/Code-MIT-181717?style=flat-square)](LICENSE) [![Actually Useful AI collection](https://img.shields.io/badge/Actually_Useful_AI-Collection-181717?style=flat-square)](https://github.com/actually-useful-ai)
+
+[Open Consensus](https://dr.eamer.dev/consensus/).
 
 ## What it does
 
@@ -79,8 +78,15 @@ The weight system means Anthropic and Gemini together can overrule all the knigh
 
 ## License
 
-MIT
+[MIT](LICENSE).
 
 ---
 
 **Luke Steuber** · [lukesteuber.com](https://lukesteuber.com) · [@lukesteuber.com](https://bsky.app/profile/lukesteuber.com)
+
+## Around here
+
+[Luke Steuber](https://github.com/lukeslp) · [Data Poems](https://github.com/data-poems) · [Ambient Time](https://github.com/ambient-time) · [Actually Useful AI](https://github.com/actually-useful-ai) · [One Impossible Thing](https://github.com/one-impossible-thing)
+
+Made by [Luke Steuber](https://lukesteuber.com). Questions or collaboration:
+[luke@lukesteuber.com](mailto:luke@lukesteuber.com).
