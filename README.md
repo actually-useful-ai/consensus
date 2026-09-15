@@ -33,7 +33,7 @@ Toggle providers on and off before each debate. The tree adapts.
 ## Quick start
 
 ```bash
-git clone https://github.com/lukeslp/consensus.git
+git clone https://github.com/actually-useful-ai/consensus.git
 cd consensus
 python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
