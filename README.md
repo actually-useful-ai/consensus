@@ -1,24 +1,24 @@
 # Consensus
 
-Ask a question. Watch language models independently research it, argue about it, and vote.
-
-[![Read the guide](https://img.shields.io/badge/Read-Guide-2563eb?style=flat-square)](#quick-start) [![MIT code license](https://img.shields.io/badge/Code-MIT-181717?style=flat-square)](LICENSE) [![Actually Useful AI collection](https://img.shields.io/badge/Actually_Useful_AI-Collection-181717?style=flat-square)](https://github.com/actually-useful-ai)
+I built this Flask and D3 prototype to compare independent language-model responses and weighted votes in a live tree visualization.
 
 [Open Consensus](https://dr.eamer.dev/consensus/).
 
 ## What it does
 
-You type a question. 8+ language models from different providers each independently research it and form an opinion. They vote (AGREE, DISAGREE, or PARTIAL) and you see the whole debate play out in a live tree visualization.
+Each selected model receives the same question in a single round and returns a response with an AGREE, DISAGREE, or PARTIAL vote. Models do not exchange arguments, and the app does not implement a research or source-verification step.
 
-Not all votes are equal. Anthropic and Gemini carry more weight (they're royalty). OpenAI and xAI are lords. Mistral, Cohere, Groq, and Perplexity are knights. Each provider can run multiple sub-models, so you see the family tree branch out: Anthropic splits into Sonnet and Haiku, Gemini into Flash and Pro, and so on.
+Anthropic and Gemini carry more weight (they're royalty). OpenAI and xAI are lords. Mistral, Cohere, Groq, and Perplexity are knights. Each provider can run multiple sub-models, so the tree branches out to show their individual responses.
 
-The tree lights up as each model starts thinking. Votes cascade from sub-models up to providers, then to the final consensus. Green for agree, red for disagree, amber for split.
+The tree lights up as each model responds. Green indicates agreement, red disagreement, and amber a partial vote or tie. Toggle providers on and off before each debate.
 
 ## The hierarchy
 
-| Rank | Provider | Weight | Models |
-|------|----------|--------|--------|
-| Queen | Anthropic | 3× | Sonnet 4.5, Haiku 4.5 |
+These are the configured models in `app.py`; availability depends on the provider library and API account.
+
+| Rank | Provider | Weight per model | Models |
+|------|----------|------------------|--------|
+| Queen | Anthropic | 3× | Opus 4.7, Sonnet 4.6, Haiku 4.5 |
 | King | Gemini | 3× | Flash 2.5, Flash 2.0 |
 | Lord | OpenAI | 2× | GPT-4o, GPT-4o Mini |
 | Lord | xAI | 2× | Grok 3 Mini |
@@ -27,18 +27,21 @@ The tree lights up as each model starts thinking. Votes cascade from sub-models 
 | Knight | Groq | 1× | Llama 3.3 70B, DeepSeek R1 |
 | Knight | Perplexity | 1× | Sonar |
 
-Toggle providers on and off before each debate. The tree adapts.
+## Running the prototype
 
-## Quick start
+**Standalone installation is incomplete.** The required `llm_providers` package is not included in this repository or installed by `requirements.txt`. Installing the listed packages alone will not let `app.py` start. A public distribution of the provider library is still needed.
+
+The following commands apply only if a compatible copy of that library is already available. The app requires Python 3.9 or later. The library must export `ProviderFactory.get_provider(name)` and `Message(role=..., content=...)`. Providers must support `complete(messages, model=...)`, returning text or an object with `.content`; optional `stream_complete(messages, model=...)` yields text chunks.
 
 ```bash
-git clone https://github.com/actually-useful-ai/consensus.git
-cd consensus
-python -m venv venv && source venv/bin/activate
+python -m venv venv
+source venv/bin/activate
 pip install -r requirements.txt
+# Replace this placeholder with the directory containing llm_providers/.
+export LLM_PROVIDERS_PATH=/path/to/provider-library-parent
 ```
 
-Set at least one API key (you don't need all of them, just the providers you want to include):
+Set the API keys for the providers to include, as required by the compatible provider library:
 
 ```bash
 export ANTHROPIC_API_KEY=...
@@ -49,16 +52,13 @@ export MISTRAL_API_KEY=...
 export COHERE_API_KEY=...
 export GROQ_API_KEY=...
 export PERPLEXITY_API_KEY=...
-```
-
-```bash
 python app.py
 # http://localhost:5063
 ```
 
-Press `Cmd+Enter` (or `Ctrl+Enter`) to start a debate.
+The launcher `bash start.sh` also starts the app and activates `venv` if present. `PORT` defaults to `5063`. Deselect providers without configured credentials. Press `Cmd+Enter` (or `Ctrl+Enter`) to start a debate.
 
-> **Note:** This project uses a shared LLM provider library (`llm_providers`) for unified auth, rate limiting, and streaming across providers. That library is bundled as part of the broader geepers ecosystem and is not yet published as a standalone package. If you're running into import errors, the library needs to be on your Python path: open an issue and I can work out the best way to package it.
+The frontend defaults to API routes under the page's directory, including `/` and `/consensus/`. For a different deployment prefix, set `<meta name="api-base" content="/your-prefix">` in `index.html`. A reverse proxy must route that prefix to Flask, and directory URLs must end with `/`.
 
 ## Architecture
 
@@ -68,18 +68,32 @@ Browser → Flask (port 5063) → LLM providers (parallel threads)
          SSE event stream → D3.js tree visualization
 ```
 
-One Flask file, one HTML file. The backend fires all providers in parallel threads, streams events over SSE as each model responds. The frontend renders a D3.js tree that updates in real time.
+One Flask file, one HTML file. The backend queries selected models in parallel threads and streams events over SSE as each responds. The frontend renders a D3.js tree that updates in real time.
 
 ## How voting works
 
-Each model gets the same system prompt: research the question, state your confidence, and cast a vote (AGREE / DISAGREE / PARTIAL) with a one-sentence summary. Sub-model votes roll up to a provider-level stance, then a weighted final consensus.
+Each model receives the same system prompt asking for an assessment, confidence level, and vote with a one-sentence summary. Provider nodes show the most frequent valid sub-model stance. A tie is reported as `TIE`; no valid votes produces `UNCLEAR`.
 
-The weight system means Anthropic and Gemini together can overrule all the knights, but if every knight disagrees, the split shows up clearly in the visualization.
+The final tally adds each model's vote with its provider's weight, rather than counting one vote per provider. An equal highest weighted total produces `TIE` with no winning stance. If every model errors or omits a valid vote, the result is `NO_QUORUM`. Otherwise, the displayed percentage is the winning stance's share of valid weighted votes, not a measure of factual accuracy.
+
+## Current limits
+
+- The provider library remains an external prerequisite, so a fresh clone is not a standalone installation.
+- Responses are independent model outputs and are not verified research. Provider failures and unavailable models appear as errors.
+- The debate endpoint is unauthenticated and can make up to 13 paid model calls per debate. A bundled limiter permits `DEBATE_RATE_LIMIT` starts per rolling minute (default `20`) and `MAX_CONCURRENT_DEBATES` active debates (default `2`). A rate of `0` blocks new debates; concurrency must be positive.
+- These limits apply to one Python process. Public hosting needs authentication and shared admission limits at a gateway if multiple workers or instances are used.
+- After the 180-second debate deadline, results include timeout errors. Running calls retain their concurrency slot until they finish, so hung calls can exhaust available slots. Python threads cannot cancel an in-progress provider call.
+- Sessions and admission limits are held in memory. Restarting the process clears them. The frontend loads D3.js and Google Fonts from external services.
+
+## Checks
+
+The regression checks use Python's standard library and Node.js, with Flask and provider imports mocked. They cover voting, request validation, admission limits, timeout slot retention, tooltip text rendering, and API prefixes; they do not verify Flask HTTP integration or live provider calls.
+
+```bash
+python -m unittest discover -s tests -v
+node --test tests/frontend.test.cjs
+```
 
 ## License
 
 [MIT](LICENSE).
-
----
-
-**Luke Steuber** · [lukesteuber.com](https://lukesteuber.com) · [@lukesteuber.com](https://bsky.app/profile/lukesteuber.com)
