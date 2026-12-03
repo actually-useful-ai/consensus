@@ -18,7 +18,7 @@ from collections import Counter, deque
 from flask import Flask, Response, request, jsonify, send_from_directory
 
 # Optional directory containing the separately supplied llm_providers package.
-_LLM_PROVIDERS_PATH = os.environ.get('LLM_PROVIDERS_PATH', '')
+_LLM_PROVIDERS_PATH = os.environ.get('LLM_PROVIDERS_PATH', '/home/coolhand/shared')
 if _LLM_PROVIDERS_PATH and os.path.isdir(_LLM_PROVIDERS_PATH) and _LLM_PROVIDERS_PATH not in sys.path:
     sys.path.insert(0, _LLM_PROVIDERS_PATH)
 

@@ -58,7 +58,7 @@ python app.py
 
 The launcher `bash start.sh` also starts the app and activates `venv` if present. `PORT` defaults to `5063`. Deselect providers without configured credentials. Press `Cmd+Enter` (or `Ctrl+Enter`) to start a debate.
 
-The frontend defaults to API routes under the page's directory, including `/` and `/consensus/`. For a different deployment prefix, set `<meta name="api-base" content="/your-prefix">` in `index.html`. A reverse proxy must route that prefix to Flask, and directory URLs must end with `/`.
+I use `/api` routes on `localhost` and `127.0.0.1`, and `/consensus/api` on other hosts, with or without a trailing slash in the page URL. I can override the prefix with `<meta name="api-base" content="/your-prefix">` in `index.html` and route that prefix to Flask through a reverse proxy.
 
 ## Architecture
 

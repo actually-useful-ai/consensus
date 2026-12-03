@@ -298,9 +298,10 @@
 <script>
 // ── Config ──────────────────────────────────────
 
-// Default to the page's directory; deployments can override the API prefix.
+// Deployments can override the API prefix.
 const API_BASE = (document.querySelector('meta[name="api-base"]').content.trim()
-  || new URL('.', location.href).pathname).replace(/\/$/, '');
+  || (location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+    ? '' : '/consensus')).replace(/\/$/, '');
 
 const TIER_STYLE = {
   root:   { color: '#E6EDF3', glow: 'rgba(230,237,243,0.12)', strokeW: 2.5, r: 14 },

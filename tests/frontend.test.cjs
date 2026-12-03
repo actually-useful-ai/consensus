@@ -31,18 +31,20 @@ function loadPage(url = 'https://example.com/', prefix = '') {
     },
   };
   const context = vm.createContext({
-    URL, document, location: { href: url },
+    URL, document, location: new URL(url),
     window: { innerWidth: 1000, innerHeight: 800, addEventListener() {} },
   });
   vm.runInContext(script, context);
   return { context, elements, run: code => vm.runInContext(code, context) };
 }
 
-test('API prefix follows the page directory on any hostname', () => {
+test('API prefix uses local routes on loopback hosts and /consensus elsewhere', () => {
   for (const [url, expected] of [
-    ['https://example.com/', ''],
+    ['https://example.com/', '/consensus'],
+    ['https://example.com/consensus', '/consensus'],
     ['https://example.com/consensus/', '/consensus'],
-    ['https://example.com/nested/index.html', '/nested'],
+    ['https://example.com/consensus?question=test#result', '/consensus'],
+    ['https://example.com/nested/index.html', '/consensus'],
     ['http://localhost:5063/', ''],
     ['http://127.0.0.1:5063/', ''],
   ]) {
