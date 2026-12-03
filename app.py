@@ -1,6 +1,5 @@
 """
-Consensus — Multi-model research debate engine.
-Ask a question, watch language models argue and vote on the answer.
+Consensus: single-round model responses and weighted voting.
 """
 
 import os
@@ -14,41 +13,16 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FutureTimeoutError
+from collections import Counter, deque
 
 from flask import Flask, Response, request, jsonify, send_from_directory
 
-# llm_providers is a shared library in the broader geepers ecosystem. Allow the
-# path to be overridden via env var so this project isn't tied to a single dev
-# machine layout.
+# Optional directory containing the separately supplied llm_providers package.
 _LLM_PROVIDERS_PATH = os.environ.get('LLM_PROVIDERS_PATH', '/home/coolhand/shared')
 if _LLM_PROVIDERS_PATH and os.path.isdir(_LLM_PROVIDERS_PATH) and _LLM_PROVIDERS_PATH not in sys.path:
     sys.path.insert(0, _LLM_PROVIDERS_PATH)
 
 from llm_providers import ProviderFactory, Message  # noqa: E402
-
-# Reuse the shared RateLimiter, but load just that module by file path. Importing
-# `web.rate_limit` normally executes web/__init__.py, which eagerly pulls in
-# flask_cors, the vision service, and the proxy blueprints: heavy deps this
-# two-file service doesn't carry. The limiter itself needs only Flask.
-import importlib.util as _importlib_util  # noqa: E402
-
-
-def _load_shared_rate_limiter():
-    rl_path = os.path.join(_LLM_PROVIDERS_PATH, 'web', 'rate_limit.py')
-    spec = _importlib_util.spec_from_file_location('shared_web_rate_limit', rl_path)
-    if not (spec and spec.loader):
-        raise ImportError(f'cannot load RateLimiter from {rl_path}')
-    mod = _importlib_util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.RateLimiter
-
-
-try:
-    RateLimiter = _load_shared_rate_limiter()
-except Exception as _rl_err:  # pragma: no cover - degraded path
-    logging.getLogger('consensus').warning(
-        'shared RateLimiter unavailable (%s); /api/debate will run unthrottled', _rl_err)
-    RateLimiter = None
 
 logger = logging.getLogger('consensus')
 logging.basicConfig(level=os.environ.get('LOG_LEVEL', 'INFO'),
@@ -147,25 +121,41 @@ PROVIDERS = {
 _sessions: dict = {}
 _sessions_lock = threading.Lock()
 
-SESSION_TTL = 600            # seconds — stream will self-terminate after this
+SESSION_TTL = 600            # seconds before the stream self-terminates
 STREAM_HEARTBEAT = 15        # seconds between heartbeat comments
 MODEL_TIMEOUT = 90           # seconds per provider.chat call (informational)
-DEBATE_TIMEOUT = 180         # seconds total before we cut losses
+DEBATE_TIMEOUT = 180         # seconds before publishing final results
 MAX_QUESTION_LEN = 4000
 
-# Each debate fans out to ~12 paid model calls, so the public endpoint needs a
-# ceiling. Without Redis the shared RateLimiter tracks a single global window
-# (the per-key path is Redis-only), so this is a global throttle, not per-IP.
-# Good enough as a cost guard; set Redis for per-client fairness.
+# Admission limits are global within this process, including disconnected clients.
 DEBATE_RATE_LIMIT = int(os.environ.get('DEBATE_RATE_LIMIT', 20))  # debates/min
-_rate_limiter = RateLimiter(requests_per_minute=DEBATE_RATE_LIMIT) if RateLimiter else None
+MAX_CONCURRENT_DEBATES = int(os.environ.get('MAX_CONCURRENT_DEBATES', 2))
+if DEBATE_RATE_LIMIT < 0 or MAX_CONCURRENT_DEBATES < 1:
+    raise ValueError('DEBATE_RATE_LIMIT must be nonnegative; MAX_CONCURRENT_DEBATES must be positive')
+_debate_starts = deque()
+_debate_admission_lock = threading.Lock()
+_debate_slots = threading.BoundedSemaphore(MAX_CONCURRENT_DEBATES)
 
 
-def _debate_rate_limit(func):
-    """Apply the shared rate limiter if available; otherwise a no-op passthrough."""
-    if _rate_limiter is None:
-        return func
-    return _rate_limiter.limit(key_func=lambda: request.remote_addr)(func)
+def _admit_debate():
+    """Reserve a worker slot and a start in the rolling one-minute window."""
+    with _debate_admission_lock:
+        now = time.monotonic()
+        while _debate_starts and now - _debate_starts[0] >= 60:
+            _debate_starts.popleft()
+        if len(_debate_starts) >= DEBATE_RATE_LIMIT:
+            return 'Debate rate limit exceeded'
+        if not _debate_slots.acquire(blocking=False):
+            return 'Too many active debates'
+        _debate_starts.append(now)
+    return None
+
+
+def _run_admitted_debate(session_id, question, selected):
+    try:
+        run_debate(session_id, question, selected)
+    finally:
+        _debate_slots.release()
 
 
 def _create_session(session_id: str, question: str) -> None:
@@ -322,9 +312,8 @@ def _stream_or_complete(provider, messages, model_info, model_id, session_id) ->
                     full += text
                     emit_event(session_id, 'model_chunk', {'model': model_id, 'text': text})
         except Exception as stream_err:
-            # Mid-stream failure after partial output: propagate; we have a
-            # best-effort response but the model clearly broke. Pre-stream
-            # failure (no chunks seen): fall through to the blocking path.
+            # Mid-stream failure after partial output: keep the partial response.
+            # Pre-stream failure (no chunks seen): fall through to the blocking path.
             if streamed_any:
                 logger.warning('stream failed mid-output for %s: %s', model_id, stream_err)
                 return full
@@ -379,7 +368,9 @@ def _majority_stance(results: list) -> str:
                if r['vote']['stance'] in ('AGREE', 'DISAGREE', 'PARTIAL')]
     if not stances:
         return 'UNCLEAR'
-    return max(set(stances), key=stances.count)
+    counts = Counter(stances)
+    leaders = [stance for stance, count in counts.items() if count == max(counts.values())]
+    return leaders[0] if len(leaders) == 1 else 'TIE'
 
 
 def tally_votes(results):
@@ -405,9 +396,10 @@ def tally_votes(results):
         consensus = 'NO_QUORUM'
         confidence = 0
     else:
-        max_stance = max(['AGREE', 'DISAGREE', 'PARTIAL'], key=lambda s: totals[s])
-        consensus = max_stance
-        confidence = round(totals[max_stance] / valid * 100)
+        highest = max(totals[s] for s in ('AGREE', 'DISAGREE', 'PARTIAL'))
+        leaders = [s for s in ('AGREE', 'DISAGREE', 'PARTIAL') if totals[s] == highest]
+        consensus = leaders[0] if len(leaders) == 1 else 'TIE'
+        confidence = round(highest / valid * 100) if len(leaders) == 1 else 0
 
     return {
         'consensus': consensus,
@@ -427,7 +419,8 @@ def _emit_provider_done(session_id, pkey, provider_results):
 
 def run_debate(session_id, question, selected_providers=None):
     """Run the full debate across providers and their sub-models in parallel."""
-    providers_to_use = [p for p in (selected_providers or list(PROVIDERS.keys())) if p in PROVIDERS]
+    selected = list(PROVIDERS) if selected_providers is None else selected_providers
+    providers_to_use = list(dict.fromkeys(p for p in selected if p in PROVIDERS))
     results = {p: [] for p in providers_to_use}
 
     emit_event(session_id, 'debate_start', {
@@ -486,12 +479,12 @@ def run_debate(session_id, question, selected_providers=None):
                     'vote': {'stance': 'ERROR', 'summary': 'Timed out', 'confidence': 0.0},
                 })
             _emit_provider_done(session_id, pkey, results[pkey])
-    finally:
-        # Don't block on hung provider threads; let them finish in the background.
-        # cancel_futures stops unstarted work (Python 3.9+).
-        pool.shutdown(wait=False, cancel_futures=True)
+        emit_event(session_id, 'debate_end', tally_votes(results))
 
-    emit_event(session_id, 'debate_end', tally_votes(results))
+    finally:
+        # Publish the result at the deadline, but retain the admission slot until
+        # running calls finish. Otherwise hung calls could accumulate unboundedly.
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 # ── Routes ───────────────────────────────────────────────────────
@@ -515,28 +508,40 @@ def get_providers():
 
 
 @app.route('/api/debate', methods=['POST'])
-@_debate_rate_limit
 def start_debate():
     """Start a new debate. Returns a session_id for SSE streaming."""
-    data = request.get_json(silent=True) or {}
-    question = (data.get('question') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get('question'), str):
+        return jsonify({'error': 'Provide a JSON object with a question string'}), 400
+    question = data['question'].strip()
     if not question:
         return jsonify({'error': 'No question provided'}), 400
     if len(question) > MAX_QUESTION_LEN:
         return jsonify({'error': f'Question too long (max {MAX_QUESTION_LEN} chars)'}), 400
 
-    selected = data.get('providers')
+    selected = data.get('providers', list(PROVIDERS))
+    if (not isinstance(selected, list) or not selected
+            or any(not isinstance(p, str) or p not in PROVIDERS for p in selected)):
+        return jsonify({'error': 'Select at least one known provider'}), 400
+    selected = list(dict.fromkeys(selected))
+    admission_error = _admit_debate()
+    if admission_error:
+        return jsonify({'error': admission_error}), 429
     _reap_stale_sessions()
 
     session_id = uuid.uuid4().hex[:12]
-    _create_session(session_id, question)
-
-    threading.Thread(
-        target=run_debate,
-        args=(session_id, question, selected),
-        daemon=True,
-        name=f'debate-{session_id}',
-    ).start()
+    try:
+        _create_session(session_id, question)
+        threading.Thread(
+            target=_run_admitted_debate,
+            args=(session_id, question, selected),
+            daemon=True,
+            name=f'debate-{session_id}',
+        ).start()
+    except Exception:
+        _drop_session(session_id)
+        _debate_slots.release()
+        raise
 
     return jsonify({'session_id': session_id})
 

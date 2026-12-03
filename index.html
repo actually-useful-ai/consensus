@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="api-base" content="">
   <title>Consensus</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -269,7 +270,7 @@
 <div id="app">
   <header>
     <span class="wordmark">Consensus</span>
-    <span class="question-display" id="question-display">Ask a question — models will argue and vote</span>
+    <span class="question-display" id="question-display">Ask a question. Models will respond and vote.</span>
     <span class="status-pill" id="status-pill">idle</span>
   </header>
 
@@ -287,7 +288,7 @@
 
   <div id="input-bar">
     <div class="provider-toggles" id="provider-toggles"></div>
-    <textarea id="question-input" rows="1" placeholder="Ask something — models will research and vote…" aria-label="Research question"></textarea>
+    <textarea id="question-input" rows="1" placeholder="Ask something. Models will respond and vote…" aria-label="Question"></textarea>
     <button class="btn-convene" id="btn-convene" onclick="startDebate()">Convene</button>
   </div>
 </div>
@@ -297,8 +298,10 @@
 <script>
 // ── Config ──────────────────────────────────────
 
-const API_BASE = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
-  ? '' : '/consensus';
+// Deployments can override the API prefix.
+const API_BASE = (document.querySelector('meta[name="api-base"]').content.trim()
+  || (location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+    ? '' : '/consensus')).replace(/\/$/, '');
 
 const TIER_STYLE = {
   root:   { color: '#E6EDF3', glow: 'rgba(230,237,243,0.12)', strokeW: 2.5, r: 14 },
@@ -309,7 +312,7 @@ const TIER_STYLE = {
   model:  { color: '#484F58', glow: 'rgba(100,110,120,0.14)', strokeW: 1,   r: 7  },
 };
 
-const VOTE_COLOR = { agree: '#3FB950', disagree: '#F85149', partial: '#E3B341', error: '#6E7681', pending: '#484F58', active: '#C9A84C' };
+const VOTE_COLOR = { agree: '#3FB950', disagree: '#F85149', partial: '#E3B341', tie: '#E3B341', error: '#6E7681', pending: '#484F58', active: '#C9A84C' };
 const TIER_GLYPH = { root: '?', queen: '♛', king: '♚', lord: '♜', knight: '♞', model: '·' };
 const NODE_H_GAP = 180;
 const NODE_V_GAP = 52;
@@ -577,9 +580,28 @@ const tipEl = document.getElementById('tooltip');
 
 function showTooltip(event, d) {
   const responseText = modelResponses[d.id] || '';
-  const voteHtml = d.vote ? `<div class="tip-verdict" style="color:${VOTE_COLOR[d.vote]}">${d.vote.toUpperCase()}${d.confidence ? ` · ${Math.round(d.confidence * 100)}%` : ''}</div>` : '';
-  const responseHtml = responseText ? `<div class="tip-response">${responseText.slice(0, 300)}${responseText.length > 300 ? '…' : ''}</div>` : '';
-  tipEl.innerHTML = `<div class="tip-title">${d.name}</div><div style="color:var(--text-1);font-size:0.68rem">${d.tier} · ${d.status}</div>${voteHtml}${responseHtml}`;
+  tipEl.replaceChildren();
+  const title = document.createElement('div');
+  title.className = 'tip-title';
+  title.textContent = d.name;
+  const status = document.createElement('div');
+  status.style.color = 'var(--text-1)';
+  status.style.fontSize = '0.68rem';
+  status.textContent = `${d.tier} · ${d.status}`;
+  tipEl.append(title, status);
+  if (d.vote) {
+    const verdict = document.createElement('div');
+    verdict.className = 'tip-verdict';
+    verdict.style.color = VOTE_COLOR[d.vote];
+    verdict.textContent = `${d.vote.toUpperCase()}${d.confidence ? ` · ${Math.round(d.confidence * 100)}%` : ''}`;
+    tipEl.append(verdict);
+  }
+  if (responseText) {
+    const response = document.createElement('div');
+    response.className = 'tip-response';
+    response.textContent = responseText.slice(0, 300) + (responseText.length > 300 ? '…' : '');
+    tipEl.append(response);
+  }
   tipEl.style.left = Math.min(event.clientX + 14, window.innerWidth - 320) + 'px';
   tipEl.style.top = Math.min(event.clientY - 10, window.innerHeight - 200) + 'px';
   tipEl.classList.add('visible');
@@ -590,7 +612,7 @@ function hideTooltip() { tipEl.classList.remove('visible'); }
 function setPill(state) {
   const pill = document.getElementById('status-pill');
   pill.className = `status-pill ${state}`;
-  pill.textContent = { idle: 'idle', active: 'researching…', complete: 'consensus reached' }[state] || state;
+  pill.textContent = { idle: 'idle', active: 'responding…', complete: 'voting complete' }[state] || state;
 }
 
 // ── Debate engine (connects to Flask SSE) ───────
@@ -620,7 +642,9 @@ async function startDebate() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question, providers: [...selectedProviders] }),
     });
-    const { session_id } = await res.json();
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || 'Unable to start debate');
+    const { session_id } = result;
 
     const evtSource = new EventSource(`${API_BASE}/api/stream/${session_id}`);
     evtSource.onmessage = e => {
@@ -635,6 +659,7 @@ async function startDebate() {
     evtSource.onerror = () => { evtSource.close(); btn.disabled = false; btn.textContent = 'Convene'; };
   } catch (err) {
     console.error(err);
+    document.getElementById('status-pill').textContent = err.message;
     btn.disabled = false;
     btn.textContent = 'Convene';
   }
@@ -643,7 +668,7 @@ async function startDebate() {
 // Normalize a stance string from the server to one of our vote keys.
 function normalizeStance(s) {
   const v = (s || '').toString().toLowerCase();
-  if (v === 'agree' || v === 'disagree' || v === 'partial') return v;
+  if (v === 'agree' || v === 'disagree' || v === 'partial' || v === 'tie') return v;
   if (v === 'error') return 'error';
   return 'partial';
 }
@@ -738,12 +763,14 @@ function rollUpProviderVote(modelNode) {
     if (!(child.children || []).find(m => m.id === modelNode.id)) continue;
 
     // Count only non-error sub-model votes toward the provider stance.
-    const valid = child.children.filter(m => m.vote && m.vote !== 'error');
+    const valid = child.children.filter(m => ['agree', 'disagree', 'partial'].includes(m.vote));
     if (!valid.length) return;
 
     const counts = { agree: 0, disagree: 0, partial: 0 };
     valid.forEach(m => { if (counts[m.vote] !== undefined) counts[m.vote]++; });
-    child.vote = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+    const highest = Math.max(...Object.values(counts));
+    const leaders = Object.keys(counts).filter(stance => counts[stance] === highest);
+    child.vote = leaders.length === 1 ? leaders[0] : 'tie';
 
     // Average real sub-model confidences instead of fabricating numbers.
     const confs = valid.map(m => typeof m.confidence === 'number' ? m.confidence : 0.7);
@@ -771,12 +798,14 @@ function showConsensus(data) {
     agree: 'Consensus: Agree',
     disagree: 'Consensus: Disagree',
     partial: 'Split Decision',
+    tie: 'Tied Vote',
     error: 'No Quorum',
   };
   document.getElementById('result-verdict').textContent = labels[treeData.vote] || 'Result';
   document.getElementById('result-verdict').style.color = VOTE_COLOR[treeData.vote];
   document.getElementById('result-confidence').textContent =
-    treeData.vote === 'error' ? 'no valid votes' : `${data.confidence}% weighted`;
+    treeData.vote === 'error' ? 'no valid votes'
+      : treeData.vote === 'tie' ? 'no winning stance' : `${data.confidence}% weighted`;
 
   const total = (data.totals?.AGREE || 0) + (data.totals?.DISAGREE || 0) + (data.totals?.PARTIAL || 0) || 1;
   document.getElementById('result-bar').innerHTML = `
