@@ -72,7 +72,7 @@ One Flask file, one HTML file. The backend queries selected models in parallel t
 
 ## How voting works
 
-Each model receives the same system prompt asking for an assessment, confidence level, and vote with a one-sentence summary. Provider nodes show the most frequent valid sub-model stance. A tie is reported as `TIE`; no valid votes produces `UNCLEAR`.
+Each model receives the same system prompt asking for an assessment, confidence level, and vote with a one-sentence summary. Provider nodes show the most frequent valid sub-model stance. I see `TIE` for a provider tie; when no valid votes exist, the backend returns `UNCLEAR`, which the frontend displays as `PARTIAL`.
 
 The final tally adds each model's vote with its provider's weight, rather than counting one vote per provider. An equal highest weighted total produces `TIE` with no winning stance. If every model errors or omits a valid vote, the result is `NO_QUORUM`. Otherwise, the displayed percentage is the winning stance's share of valid weighted votes, not a measure of factual accuracy.
 
@@ -80,7 +80,7 @@ The final tally adds each model's vote with its provider's weight, rather than c
 
 - The provider library remains an external prerequisite, so a fresh clone is not a standalone installation.
 - Responses are independent model outputs and are not verified research. Provider failures and unavailable models appear as errors.
-- The debate endpoint is unauthenticated and can make up to 13 paid model calls per debate. A bundled limiter permits `DEBATE_RATE_LIMIT` starts per rolling minute (default `20`) and `MAX_CONCURRENT_DEBATES` active debates (default `2`). A rate of `0` blocks new debates; concurrency must be positive.
+- I configure up to 13 model tasks per debate through the unauthenticated endpoint; streaming attempts that fail before producing text or return no text can trigger additional completion fallback requests. A bundled limiter permits `DEBATE_RATE_LIMIT` starts per rolling minute (default `20`) and `MAX_CONCURRENT_DEBATES` active debates (default `2`). A rate of `0` blocks new debates; concurrency must be positive.
 - These limits apply to one Python process. Public hosting needs authentication and shared admission limits at a gateway if multiple workers or instances are used.
 - After the 180-second debate deadline, results include timeout errors. Running calls retain their concurrency slot until they finish, so hung calls can exhaust available slots. Python threads cannot cancel an in-progress provider call.
 - Sessions and admission limits are held in memory. Restarting the process clears them. The frontend loads D3.js and Google Fonts from external services.
